@@ -47,7 +47,7 @@ returns integer
 language sql
 immutable
 as $$
-  select 2;
+  select 3;
 $$;
 
 create or replace function public.taskey_is_team_member(p_workspace_id uuid)
@@ -342,5 +342,119 @@ grant execute on function public.taskey_save_team_vault(uuid, integer, text, tex
 grant execute on function public.taskey_rotate_team_invite(uuid, text) to authenticated;
 grant execute on function public.taskey_set_team_member_role(uuid, uuid, text) to authenticated;
 grant execute on function public.taskey_transfer_team_ownership(uuid, uuid) to authenticated;
+
+create table if not exists public.taskey_personal_vault (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  data jsonb not null check (jsonb_typeof(data) = 'object'),
+  version integer not null check (version > 0),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.taskey_personal_vault enable row level security;
+revoke all on table public.taskey_personal_vault from public, anon, authenticated;
+grant select on table public.taskey_personal_vault to authenticated;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public'
+      and tablename = 'taskey_personal_vault'
+      and policyname = 'Taskey users can read their personal vault'
+  ) then
+    create policy "Taskey users can read their personal vault"
+      on public.taskey_personal_vault for select to authenticated
+      using (user_id = auth.uid());
+  end if;
+end;
+$$;
+
+create or replace function public.taskey_personal_schema_version()
+returns integer
+language sql
+immutable
+as $$
+  select 1;
+$$;
+
+create or replace function public.taskey_save_personal_vault(
+  p_expected_version integer,
+  p_data jsonb
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  current_version integer;
+  affected_rows integer;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in before syncing personal data.';
+  end if;
+  if p_expected_version is null or p_expected_version < 0
+    or p_data is null or jsonb_typeof(p_data) <> 'object'
+    or octet_length(p_data::text) > 4000000 then
+    raise exception 'Invalid personal data or data exceeds the 4 MB sync limit.';
+  end if;
+
+  if p_expected_version = 0 then
+    insert into public.taskey_personal_vault (user_id, data, version)
+    values (auth.uid(), p_data, 1)
+    on conflict (user_id) do nothing;
+    get diagnostics affected_rows = row_count;
+    if affected_rows = 1 then
+      return 1;
+    end if;
+    raise exception 'PERSONAL_VERSION_CONFLICT';
+  end if;
+
+  select version into current_version
+  from public.taskey_personal_vault
+  where user_id = auth.uid()
+  for update;
+
+  if not found or current_version <> p_expected_version then
+    raise exception 'PERSONAL_VERSION_CONFLICT';
+  end if;
+
+  update public.taskey_personal_vault
+  set data = p_data,
+      version = current_version + 1,
+      updated_at = now()
+  where user_id = auth.uid();
+
+  return current_version + 1;
+end;
+$$;
+
+revoke all on function public.taskey_personal_schema_version() from public;
+revoke all on function public.taskey_save_personal_vault(integer, jsonb) from public;
+grant execute on function public.taskey_personal_schema_version() to anon, authenticated;
+grant execute on function public.taskey_save_personal_vault(integer, jsonb) to authenticated;
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+    and not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime'
+        and schemaname = 'public'
+        and tablename = 'taskey_personal_vault'
+    ) then
+    alter publication supabase_realtime add table public.taskey_personal_vault;
+  end if;
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+    and not exists (
+        select 1 from pg_publication_tables
+        where pubname = 'supabase_realtime'
+          and schemaname = 'public'
+          and tablename = 'taskey_team_vault'
+    ) then
+    alter publication supabase_realtime add table public.taskey_team_vault;
+  end if;
+end;
+$$;
 
 commit;

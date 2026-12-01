@@ -9,12 +9,14 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test:personal-sync": "node --test tests/personal-sync.test.mjs",
     "test:secure-storage": "node --test electron/secure-store.test.cjs",
     "preview": "vite preview",
     "desktop:dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "package:win": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
+    "@e965/xlsx": "^0.20.3",
     "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "^1.84.0",
     "react": "^19.3.1",

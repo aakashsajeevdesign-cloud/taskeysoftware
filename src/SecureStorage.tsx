@@ -39,6 +39,7 @@ const LEGACY_KEYS = [
   'plana.teamConfig',
   'plana.theme',
   'plana.cloudOwner',
+  'plana.accountCache',
 ]
 
 const DEMO_RECORDS: Record<string, Array<{ id: number; title?: string; name?: string }>> = {
@@ -260,22 +261,23 @@ export function useStoredState<T>(key: string, initial: T): [T, Dispatch<SetStat
   const value = storage.secureMode
     ? hasSecureValue ? storage.values[key] as T : initial
     : localValue
+  const { secureMode, updateValue } = storage
 
   useEffect(() => {
-    if (!storage.secureMode) localStorage.setItem(key, JSON.stringify(localValue))
-  }, [key, localValue, storage.secureMode])
+    if (!secureMode) localStorage.setItem(key, JSON.stringify(localValue))
+  }, [key, localValue, secureMode])
 
   const setValue = useCallback<Dispatch<SetStateAction<T>>>((update) => {
-    if (!storage.secureMode) {
+    if (!secureMode) {
       setLocalValue(update)
       return
     }
-    storage.updateValue(key, (previous) =>
+    updateValue(key, (previous) =>
       typeof update === 'function'
         ? (update as (previousValue: T) => T)(previous as T)
         : update,
     )
-  }, [key, storage])
+  }, [key, secureMode, updateValue])
 
   return [value, setValue]
 }
